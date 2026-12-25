@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Fondo Studio</title>
+<style>
+:root{color-scheme:dark;--bg:#17141f;--p:#221e2e;--l:#3a3450;--t:#f4f1fb;--a:#ffc93c}
+*{box-sizing:border-box;margin:0;font-family:system-ui,sans-serif}
+html,body{height:100%;background:var(--bg);color:var(--t);overflow:hidden}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header,.row{display:flex;gap:8px;align-items:center}
+header{justify-content:space-between;padding:10px 14px}
+button,input[type=number],input[type=text]{background:var(--p);color:var(--t);border:1px solid var(--l);border-radius:12px;padding:11px 14px;font-size:14px}
+button.on{border-color:var(--a);color:var(--a)}
+.go{background:var(--a);color:#221a00;border:0;font-weight:700}
+main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;position:relative}
+#frame{position:relative}
+canvas{display:block;background:#000;touch-action:none}
+#play{position:absolute;right:12px;bottom:8px}
+.bar{display:none;height:48px;padding:0 10px;align-items:center;font-size:13px;background:#000}
+.ig .bar,.fb .bar{display:flex}
+.fb .bar{background:#fff;color:#1c1e21;justify-content:space-around}
+.reels{position:absolute;inset:0;pointer-events:none;display:none;text-shadow:0 1px 4px #000;font-size:13px}
+.reels div{position:absolute;left:10px;bottom:14px;line-height:1.6}
+.reels aside{position:absolute;right:10px;bottom:70px;font-size:26px;line-height:2;text-align:center}
+.rv .reels{display:block}
+#panel{background:var(--p);padding:12px;height:150px;overflow:auto;display:flex;flex-direction:column;gap:10px;border-radius:20px 20px 0 0}
+#panel .row{flex-wrap:wrap}
+#panel button{background:var(--bg)}
+#panel button.go{background:var(--a)}
+label{display:flex;gap:10px;align-items:center;font-size:13px}
+input[type=range]{flex:1;accent-color:var(--a)}
+input[type=color]{width:46px;height:40px;border:0;background:none}
+input[type=number]{width:96px}
+nav{display:flex;background:var(--p);border-top:1px solid var(--l)}
+nav button{flex:1;border:0;border-radius:0;background:none;padding:14px 2px}
+#busy{position:fixed;inset:0;background:#000b;display:none;flex-direction:column;gap:16px;align-items:center;justify-content:flex-end;padding:40px;text-align:center}
+#toast{position:fixed;top:70px;left:16px;right:16px;background:var(--t);color:#17141f;padding:12px;border-radius:12px;display:none;z-index:9}
+</style></head><body>
+<header><b>Fondo Studio</b><button class="go" data-a="export">Guardar video</button></header>
+<main>
+<div id="frame">
+ <div class="bar" id="top"></div>
+ <canvas id="cv" width="1080" height="1920"></canvas>
+ <div class="bar" id="bottom"></div>
+ <div class="reels"><aside>♡<br>💬<br>➤<br>⋯</aside><div><b>@tu_usuario</b><br>Descripción de tu reel…<br>♫ Audio original</div></div>
+</div>
+<button id="play" data-a="play">▶︎ / ❚❚</button>
+</main>
+<div id="panel"></div>
+<nav></nav>
+<div id="busy"><b>Creando tu video <span id="pct"></span></b><small>Mantén la app abierta. Tarda lo mismo que dura el video.</small><button data-a="cancel">Cancelar</button></div>
+<div id="toast"></div>
+<input type="file" id="file" hidden>
+<script>
+const $=s=>document.querySelector(s),cv=$('#cv'),g=cv.getContext('2d'),main=$('main');
+let W=1080,H=1920,layers=[],sel=null,tab='add',view='none',mode='orig',extra=null,rec=null,cancel=false,lead=null,timer;
+const bg={type:'color',color:'#5b3df5',el:null};
+const ac=new AudioContext(),bus=ac.createGain();bus.connect(ac.destination);
+const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',3500)};
+function pick(accept,cb){const f=$('#file');f.value='';f.accept=accept;f.onchange=()=>f.files[0]&&cb(URL.createObjectURL(f.files[0]));f.click()}
+function wire(el){el.gain=ac.createGain();ac.createMediaElementSource(el).connect(el.gain);el.gain.connect(bus);return el}
+function load(tag,url){return new Promise((ok,no)=>{const e=document.createElement(tag);e.onerror=()=>{toast('No se pudo abrir ese archivo');no()};
+ if(tag==='img')e.onload=()=>ok(e);else{e.onloadeddata=()=>ok(e);e.playsInline=true;e.loop=true;e.preload='auto'}e.src=url})}
+const vids=()=>layers.filter(l=>l.type==='video').map(l=>l.el);
+const media=()=>[...vids(),bg.type==='video'&&bg.el,mode==='new'&&extra].filter(Boolean);
+const play=()=>{ac.resume();media().forEach(m=>m.play())},pause=()=>media().forEach(m=>m.pause());
+function volumes(){vids().forEach(v=>v.gain.gain.value=mode==='orig'?1:0);if(extra){extra.gain.gain.value=mode==='new'?1:0;if(mode!=='new')extra.pause()}}
+function add(o){layers.push(sel={x:W/2,y:H/2,...o});tab='layer';volumes();render()}
+
+const anim={
+ aurora(t){const a=t/2500,r=Math.hypot(W,H)/2,c=Math.cos(a)*r,s=Math.sin(a)*r,q=g.createLinearGradient(W/2-c,H/2-s,W/2+c,H/2+s);q.addColorStop(0,`hsl(${t/60%360} 80% 55%)`);q.addColorStop(1,`hsl(${(t/60+110)%360} 80% 30%)`);g.fillStyle=q;g.fillRect(0,0,W,H)},
+ burbujas(t){g.fillStyle='#fff3';for(let i=0;i<28;i++){const r=20+i*37%90;g.beginPath();g.arc(i*397%W,H+r-((t/12*(1+i%4/3)+i*263)%(H+2*r)),r,0,7);g.fill()}},
+ ondas(t){g.fillStyle='#ffffff22';for(let k=0;k<4;k++){g.beginPath();g.moveTo(0,H);for(let x=0;x<=W+40;x+=40)g.lineTo(x,H*(.45+k*.14)+Math.sin(x/170+t/600+k)*H*.035);g.lineTo(W,H);g.fill()}}};
+function cover(e,w,h){const s=Math.max(W/w,H/h);g.drawImage(e,(W-w*s)/2,(H-h*s)/2,w*s,h*s)}
+function box(l){if(l.type==='text'){g.font=`800 ${l.h}px system-ui,sans-serif`;l.w=g.measureText(l.text).width}return[l.x-l.w/2,l.y-l.h/2,l.w,l.h]}
+function draw(t){
+ g.fillStyle=bg.color;g.fillRect(0,0,W,H);
+ if(bg.type==='image')cover(bg.el,bg.el.naturalWidth,bg.el.naturalHeight);
+ else if(bg.type==='video')cover(bg.el,bg.el.videoWidth,bg.el.videoHeight);
+ else anim[bg.type]?.(t);
+ for(const l of layers){const[x,y,w,h]=box(l);g.fillStyle=l.color;
+  if(l.type==='text'){g.textBaseline='middle';g.fillText(l.text,x,l.y)}
+  else if(l.type==='rect'||l.type==='square')g.fillRect(x,y,w,h);
+  else if(l.type==='oval'){g.beginPath();g.ellipse(l.x,l.y,w/2,h/2,0,0,7);g.fill()}
+  else g.drawImage(l.el,x,y,w,h)}
+ if(sel&&!rec){g.strokeStyle='#ffc93c';g.lineWidth=6;g.setLineDash([24,16]);g.strokeRect(...box(sel));g.setLineDash([])}
+ if(rec&&lead)$('#pct').textContent=Math.min(99,Math.round(lead.currentTime/lead.duration*100))+'%';
+ requestAnimationFrame(draw)}
+
+function fit(){let a=W/H;const f=$('#frame'),feed=view==='ig'||view==='fb';
+ if(view==='reels')a=9/16;if(feed)a=Math.min(Math.max(a,.8),1.91);
+ const w=Math.min(main.clientWidth-24,(main.clientHeight-16-(feed?96:0))*a);
+ f.style.width=cv.style.width=w+'px';cv.style.height=w/a+'px';cv.style.objectFit=view==='reels'?'contain':'cover';
+ f.className=view==='reels'?'rv':view;
+ $('#top').textContent=view==='fb'?'🔵 Tu Página · 2 h · 🌎':'🟣 tu_usuario';
+ $('#bottom').textContent=view==='fb'?'👍 Me gusta   💬 Comentar   ↗ Compartir':'♡   💬   ➤'}
+new ResizeObserver(fit).observe(main);
+
+function size(w,h){if(!(w>=100&&h>=100&&w<=2160&&h<=2160))return toast('Usa medidas entre 100 y 2160');
+ w&=~1;h&=~1;const k=Math.min(w/W,h/H);layers.forEach(l=>{l.x*=w/W;l.y*=h/H;l.w*=k;l.h*=k});cv.width=W=w;cv.height=H=h;fit();render()}
+
+const B=(a,t,on)=>`<button data-a="${a}" class="${on?'on':''}">${t}</button>`;
+const R=(n,k,v,max)=>`<label>${n}<input type="range" data-k="${k}" min="20" max="${max}" value="${v}"></label>`;
+const row=x=>`<div class="row">${x}</div>`;
+const panels={
+ size:()=>row([['Reel / Historia',1080,1920],['Feed 4:5',1080,1350],['Cuadrado',1080,1080],['Horizontal',1920,1080],['Enlace FB',1200,628]].map(([n,w,h])=>B(`s:${w}x${h}`,n,W===w&&H===h)).join(''))+row(`<input type="number" id="cw" value="${W}">×<input type="number" id="ch" value="${H}">${B('custom','Aplicar')}`),
+ bg:()=>row(`<input type="color" data-k="bg" value="${bg.color}">`+[['color','Color'],['image','Imagen'],['video','Video'],['aurora','Aurora'],['burbujas','Burbujas'],['ondas','Ondas']].map(([k,n])=>B('bg:'+k,n,bg.type===k)).join('')),
+ add:()=>row(B('add:video','＋ Tu video')+B('add:png','PNG')+B('add:text','Texto')+B('add:square','Cuadrado')+B('add:rect','Rectángulo')+B('add:oval','Círculo'))+'<small>Arrastra para mover. Pellizca para cambiar el tamaño.</small>',
+ audio:()=>row(B('au:orig','Original',mode==='orig')+B('au:mute','Sin sonido',mode==='mute')+B('au:new',extra?'Cambiar música':'Importar audio',mode==='new')),
+ view:()=>row([['none','Limpio'],['reels','IG Reels'],['ig','IG Feed'],['fb','Facebook']].map(([k,n])=>B('v:'+k,n,view===k)).join('')),
+ layer(){const l=sel;if(!l)return panels.add();const s=l.type;
+  return(s==='text'?'<input type="text" data-k="text">'+R('Tamaño','h',l.h,500):s==='rect'||s==='oval'?R('Ancho','w',l.w,W*1.2)+R('Alto','h',l.h,H*1.2):R('Tamaño','s',l.w,W*2))+
+  row((l.el?'':`<input type="color" data-k="color" value="${l.color}">`)+B('up','Subir capa')+B('down','Bajar capa')+B('del','Eliminar'))}};
+function render(){$('nav').innerHTML=[['size','Medida'],['bg','Fondo'],['add','Añadir'],['audio','Audio'],['view','Vista']].map(([k,n])=>B('t:'+k,n,tab===k)).join('');
+ $('#panel').innerHTML=panels[tab]();const i=$('[data-k=text]');if(i)i.value=sel.text}
+
+async function act(a){const[c,v]=a.split(':');
+ if(c==='t'){tab=v;sel=null}
+ else if(c==='s')return size(...v.split('x').map(Number));
+ else if(c==='custom')return size(+$('#cw').value,+$('#ch').value);
+ else if(c==='v'){view=v;sel=null;fit()}
+ else if(c==='play'){return media().some(m=>m.paused)?play():pause()}
+ else if(c==='export')return exportVideo();
+ else if(c==='cancel'){cancel=true;return stop()}
+ else if(c==='bg'){if(v==='image'||v==='video')return pick(v+'/*',async u=>{const e=await load(v==='image'?'img':'video',u);bg.el?.pause?.();e.muted=true;bg.el=e;bg.type=v;play();render()});bg.el?.pause?.();bg.type=v}
+ else if(c==='add'){
+  if(v==='video')return pick('video/*',async u=>{const e=wire(await load('video',u)),k=Math.min(W/e.videoWidth,H/e.videoHeight)*.8;add({type:'video',el:e,w:e.videoWidth*k,h:e.videoHeight*k});play()});
+  if(v==='png')return pick('image/png,image/webp',async u=>{const e=await load('img',u),k=W*.5/e.naturalWidth;add({type:'png',el:e,w:W*.5,h:e.naturalHeight*k})});
+  return add({type:v,color:v==='text'?'#ffffff':'#ffc93c',text:'Tu texto',w:W*.5,h:v==='text'?90:v==='rect'?W*.25:W*.5})}
+ else if(c==='au'){if(v==='new')return pick('audio/*',async u=>{const e=wire(await load('audio',u));extra?.pause();extra=e;mode='new';volumes();play();render()});mode=v;volumes()}
+ else if(c==='del'){sel.el?.pause?.();layers=layers.filter(l=>l!==sel);sel=null;tab='add'}
+ else{const i=layers.indexOf(sel),j=i+(c==='up'?1:-1);if(layers[j])[layers[i],layers[j]]=[layers[j],layers[i]]}
+ render()}
+document.onclick=e=>{const b=e.target.closest('[data-a]');if(b)act(b.dataset.a)};
+document.oninput=e=>{const k=e.target.dataset.k,v=e.target.value;if(!k)return;
+ if(k==='bg'){bg.color=v;if(bg.type==='image'||bg.type==='video'){bg.el.pause?.();bg.type='color'}}
+ else if(k==='color'||k==='text')sel[k]=v;
+ else if(k==='s'){sel.h*=v/sel.w;sel.w=+v}else sel[k]=+v};
+
+const pts=new Map();
+function pos(e){const r=cv.getBoundingClientRect(),s=(view==='reels'?Math.min:Math.max)(r.width/W,r.height/H);return{x:(e.clientX-r.left-(r.width-W*s)/2)/s,y:(e.clientY-r.top-(r.height-H*s)/2)/s}}
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);const p=pos(e);pts.set(e.pointerId,p);if(pts.size>1)return;
+ sel=[...layers].reverse().find(l=>{const[x,y,w,h]=box(l);return p.x>=x&&p.x<=x+w&&p.y>=y&&p.y<=y+h})||null;
+ if(sel)tab='layer';else if(tab==='layer')tab='add';render()};
+cv.onpointermove=e=>{const o=pts.get(e.pointerId);if(!o||!sel)return;const p=pos(e);
+ if(pts.size===1){sel.x+=p.x-o.x;sel.y+=p.y-o.y}
+ else{const q=[...pts].find(([id])=>id!==e.pointerId)[1],d=Math.hypot(o.x-q.x,o.y-q.y);if(d>10){const k=Math.hypot(p.x-q.x,p.y-q.y)/d;sel.w*=k;sel.h*=k}}
+ pts.set(e.pointerId,p)};
+cv.onpointerup=cv.onpointercancel=e=>{pts.delete(e.pointerId);render()};
+
+function stop(){clearTimeout(timer);if(rec?.state==='recording')rec.stop()}
+async function exportVideo(){
+ await ac.resume();pause();
+ const own=vids(),pool=own.length?own:bg.type==='video'?[bg.el]:[];
+ lead=[...pool].sort((a,b)=>b.duration-a.duration)[0]||null;
+ $('#busy').style.display='flex';$('#pct').textContent='';
+ await Promise.all(media().map(m=>new Promise(ok=>{m.onseeked=ok;setTimeout(ok,1500);m.currentTime=0})));
+ const stream=cv.captureStream(30);let dest;
+ if(mode==='new'?extra:mode==='orig'&&own.length){dest=ac.createMediaStreamDestination();bus.connect(dest);stream.addTrack(dest.stream.getAudioTracks()[0])}
+ const type=['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4','video/webm;codecs=vp8,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t)),chunks=[];
+ cancel=false;sel=null;if(tab==='layer')tab='add';render();
+ rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:8e6});
+ rec.ondataavailable=e=>chunks.push(e.data);
+ rec.onstop=async()=>{if(lead){lead.loop=true;lead.onended=null}if(dest)bus.disconnect(dest);rec=null;pause();$('#busy').style.display='none';
+  if(!cancel)try{await save(new Blob(chunks,{type}),type.includes('mp4')?'mp4':'webm')}catch(e){toast('No se pudo guardar: '+e.message)}play()};
+ if(lead){lead.loop=false;lead.onended=stop}
+ rec.start(1000);play();
+ if(!lead)timer=setTimeout(stop,(mode==='new'&&extra?extra.duration:8)*1000)}
+
+async function save(blob,ext){
+ const C=window.Capacitor,name=`fondostudio_${Date.now()}.${ext}`;
+ if(!C?.isNativePlatform()){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;return a.click()}
+ const{Filesystem:F,Share}=C.Plugins;
+ const write=async directory=>{for(let i=0;i<blob.size;i+=3e6){const data=await new Promise(ok=>{const r=new FileReader;r.onload=()=>ok(r.result.split(',')[1]);r.readAsDataURL(blob.slice(i,i+3e6))});
+   await F[i?'appendFile':'writeFile']({path:name,data,directory})}return(await F.getUri({path:name,directory})).uri};
+ let uri;
+ try{uri=await write('DOCUMENTS');toast('Guardado en Documentos: '+name)}
+ catch{uri=await write('CACHE');toast('Usa Compartir para guardar el video')}
+ await Share.share({url:uri}).catch(()=>{})}
+render();requestAnimationFrame(draw);
+</script></body></html>
