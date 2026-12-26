@@ -16,8 +16,17 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: npm install
+      - name: Empaquetar librerías y fuentes
+        run: |
+          mkdir -p www/fonts
+          cp node_modules/@fontsource/*/files/*-latin-400-normal.woff2 www/fonts/
+          npx esbuild src/lib.js --bundle --minify --outfile=www/lib.js
       - run: npx cap add android
+      - name: Icono
+        run: cp -r res/. android/app/src/main/res/
       - run: npx cap sync android
+      - name: Firma fija para actualizar sin desinstalar
+        run: mkdir -p ~/.android && cp debug.keystore ~/.android/debug.keystore
       - run: chmod +x gradlew && ./gradlew assembleDebug
         working-directory: android
       - uses: actions/upload-artifact@v4
