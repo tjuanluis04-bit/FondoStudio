@@ -22,6 +22,8 @@ jobs:
           cp node_modules/@fontsource/*/files/*-latin-400-normal.woff2 www/fonts/
           npx esbuild src/lib.js --bundle --minify --outfile=www/lib.js
       - run: npx cap add android
+      - name: Plugin de galería
+        run: cp native/*.java android/app/src/main/java/com/fondostudio/app/
       - name: Icono
         run: cp -r res/. android/app/src/main/res/
       - run: npx cap sync android
